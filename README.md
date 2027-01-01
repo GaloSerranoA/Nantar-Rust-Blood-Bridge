@@ -3,12 +3,13 @@
 </h1>
 
 <p align="center">
-  <strong>Call Blood from Rust or Rust from Blood without rewriting your application.</strong><br />
+  <strong>Use Blood in your existing Rust projects without rewriting them.</strong><br />
   <sub>By <strong>NANTAR-AI</strong> · Linux x86-64 · C ABI v1 · <a href="LICENSE-MIT">MIT</a> or <a href="LICENSE-APACHE">Apache-2.0</a></sub>
 </p>
 
 <p align="center">
   <a href="#quick-start">Quick&nbsp;start</a>&emsp;
+  <a href="#what-the-bridge-solves">Benefits</a>&emsp;
   <a href="#call-blood-from-rust">Rust&nbsp;→&nbsp;Blood</a>&emsp;
   <a href="#call-rust-from-blood">Blood&nbsp;→&nbsp;Rust</a>&emsp;
   <a href="#cli">CLI</a>&emsp;
@@ -16,11 +17,15 @@
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
-## Quick start
+Choose which functions to write in Blood and keep the rest of your application
+in Rust. The bridge works both ways: Blood can also call your Rust libraries.
 
-Cargo runs the Blood compiler at build time and links the resulting native
-code into your Rust executable. **Both languages run in one process.** The
-static build needs neither the compiler nor a CLI subprocess at runtime.
+- **At build time**, [Cargo runs the Blood compiler](rust-host/build.rs)
+  and statically links the compiled functions into your Rust executable.
+- **At runtime**, the Blood code is self-contained. Both languages run in
+  one process. Your users don't need to install Blood or run a helper CLI.
+
+## Quick start
 
 With [Rust 1.100.1](rust-toolchain.toml) and [Blood 0.0.28](workspace.blood)
 on your `PATH`, run this from the project root:
@@ -54,6 +59,54 @@ excluded from the public export.
 
 </details>
 
+## What the bridge solves
+
+**One Blood implementation can serve many Rust projects.** For example, a web
+service can call `encode` on a small payload while a backup tool uses
+`Encoder` to process a file in chunks. Both use the same
+[Blood Base64 provider](blood-provider/src/exports.blood) through one
+[Rust crate](rust-host/src/lib.rs). Each application can ship independently.
+
+| Problem | How the bridge helps |
+| --- | --- |
+| Full rewrites | Try one Blood function alongside your Rust implementation. Compare results before switching callers. Keep your existing crates, tests and Cargo workflow. |
+| Duplicate code | Expose a Rust library through [named adapters](rust-core/src/lib.rs) that Blood can discover and call. You maintain one implementation. |
+| Unneeded dependencies | Rust apps can use the host crate without the CLI adapters. Blood apps can [select their own Rust adapters](tests/sdk/bridge.rs) without changing the C ABI. |
+| Extra services | Linked calls need no server, socket, subprocess or JSON conversion. Use the [CLI](#cli) separately for scripts and diagnostics. |
+| Fragile builds | The Blood packages ship with the source. Cargo fetches the locked Rust dependencies. No sibling projects or prefilled caches are required. |
+| Binding drift | `make generate` creates Rust and Blood bindings from one [versioned C header](abi/bridge_abi.h). `make bindings` detects mismatches. |
+| Integration bugs | [Round-trip tests](src/roundtrip_tests.blood), C hosts and native sanitizers exercise both directions. Miri checks the pure Rust SDK. |
+| Unknown call overhead | [`make bench`](#verify-and-measure) compares direct Rust and C ABI calls with identical inputs, then measures repeated calls from Blood. |
+
+<details markdown="1">
+<summary><strong>How the bridge handles data, state and failures</strong></summary>
+
+- **Native integration.** Rust and Blood wrappers handle the raw calls.
+  Other native clients can use the C interface with a static or shared
+  library, as shown by the [C host](tests/host.c).
+- **Binary data.** Explicit byte lengths preserve embedded zeros and non-text
+  data. Callers own their output buffers. Text adapters check UTF-8 separately.
+- **Streaming.** The [Blood encoder](rust-host/tests/streaming.rs) keeps partial
+  groups between chunks. You can reuse a buffer instead of loading a whole file.
+- **Short buffers.** A Rust adapter retains its completed result for a retry
+  with the same input. The Blood encoder checks capacity before advancing.
+  Neither retry applies the same change twice.
+- **Concurrent calls.** Independent sessions can run in parallel. Calls on
+  busy sessions return `BR_V1_BUSY`; closed handles return `BR_V1_HANDLE`.
+- **Failures and cleanup.** The wrappers surface Blood traps and unwinding
+  Rust adapter panics as errors. Blood checks that each linear engine
+  handle is consumed. Rust's `Encoder` also attempts cleanup on drop.
+
+See the [ownership and retry rules](STRUCTURE.md#abi-v1-ownership-and-retries)
+and [ABI contract tests](rust-bridge/tests/ffi_contract.rs).
+
+</details>
+
+**What you still implement:** export each new Blood operation and add its
+Rust binding, or register a Rust adapter for Blood. The bridge doesn't
+convert Rust source to Blood or embed the compiler in your application.
+[How to add an operation →](STRUCTURE.md#adding-an-operation)
+
 ## Call Blood from Rust
 
 The [host crate](rust-host/src/lib.rs) gives your existing Rust application
@@ -84,8 +137,7 @@ For library-only use, skip installation and point `--path` directly at
 are not part of this dependency.
 
 For streams, see [`Encoder::new`, `update`, `finish` and `close`](rust-host/tests/streaming.rs).
-To call your own Blood function, [export it and add a Rust binding](STRUCTURE.md#adding-an-operation).
-The bridge does not automatically expose every function in a `.blood` file.
+The encoder supports standard and URL-safe Base64, with or without padding.
 
 ## Call Rust from Blood
 
