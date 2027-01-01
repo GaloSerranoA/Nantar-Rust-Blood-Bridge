@@ -4,7 +4,7 @@
 
 <p align="center">
   <strong>Use Blood in your existing Rust projects without rewriting them.</strong><br />
-  <sub>By <strong>NANTAR-AI</strong> · Linux x86-64 · C ABI v1 · <a href="LICENSE-MIT">MIT</a> or <a href="LICENSE-APACHE">Apache-2.0</a></sub>
+  <sub>By <strong>NANTAR-AI</strong> · <a href="https://github.com/GaloSerranoA/Nantar-Rust-Blood-Bridge/releases/tag/v0.1.0">v0.1.0</a> · Linux x86-64 · C ABI v1 · <a href="LICENSE-MIT">MIT</a> or <a href="LICENSE-APACHE">Apache-2.0</a></sub>
 </p>
 
 <p align="center">
@@ -25,9 +25,34 @@ in Rust. The bridge works both ways: Blood can also call your Rust libraries.
 - **At runtime**, the Blood code is self-contained. Both languages run in
   one process. Your users don't need to install Blood or run a helper CLI.
 
+<details markdown="1">
+<summary><strong>Watch the 42-second demo: add <code>--base64</code> to a Rust app</strong></summary>
+
+![The Rust label app still prints NANTAR-0042. A new flag calls Blood to encode the label, even with an empty PATH.](assets/label-demo.webp)
+
+The [label example](rust-host/examples/label.rs) keeps its Rust formatter.
+Only the new flag calls Blood. The animation replays a real build and run.
+[Download the captioned MP4](https://github.com/GaloSerranoA/Nantar-Rust-Blood-Bridge/releases/download/v0.1.0/rust-blood-v0.1.0-demo.mp4).
+
+Run the example from the source tree:
+
+```bash
+cargo run --locked --release -p nantar-blood-host --example label -- nantar 42
+cargo run --locked --release -p nantar-blood-host --example label -- nantar 42 --base64
+```
+
+The first command prints `NANTAR-0042`. The second prints `TkFOVEFSLTAwNDI=`.
+
+</details>
+
 ## Quick start
 
-With [Rust 1.100.1](rust-toolchain.toml) and [Blood 0.0.28](workspace.blood)
+**Try it without a compiler.** [Download the Linux x86-64 bundle](https://github.com/GaloSerranoA/Nantar-Rust-Blood-Bridge/releases/download/v0.1.0/rust-blood-v0.1.0-linux-x86_64.tar.gz)
+([checksums](https://github.com/GaloSerranoA/Nantar-Rust-Blood-Bridge/releases/download/v0.1.0/SHA256SUMS)).
+It requires glibc 2.34+ and `libgcc_s.so.1`. Extract it, then run
+`bin/label nantar 42 --base64` or `bin/rust-blood --list` inside the bundle.
+
+**Build from source.** With [Rust 1.100.1](rust-toolchain.toml) and [Blood 0.0.28](workspace.blood)
 on your `PATH`, run this from the project root:
 
 ```bash
@@ -221,7 +246,7 @@ The third command returns:
 | Command | What it checks |
 | --- | --- |
 | `make check` | Generated bindings, formatting, Clippy, Blood check and lint |
-| `make test` | Native Rust and Blood tests, C hosts, 128 callback seeds and CLI comparisons with Python and Node.js |
+| `make test` | Rust and Blood tests, the label example, C hosts, 128 callback seeds and CLI comparisons with Python and Node.js |
 | `make test-installed` | After installation, a separate consumer checks FFI permissions, handle ownership and streaming output |
 | `make miri` | The pure Rust SDK under Miri |
 | `make sanitize` | Miri plus native address, thread and undefined-behavior sanitizers |

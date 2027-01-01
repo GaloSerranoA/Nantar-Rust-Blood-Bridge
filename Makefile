@@ -92,6 +92,7 @@ test-c: native provider
 
 test: all check test-c
 	cargo test $(FLAGS) --workspace
+	cargo test $(FLAGS) -p nantar-blood-host --example label
 	blood --frozen test --engine native --release
 	blood --frozen test --engine native --release -k "Blood Rust Blood" --seeds 128
 	python3 tests/integration.py

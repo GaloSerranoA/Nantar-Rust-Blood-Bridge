@@ -37,6 +37,7 @@ Neither SDK needs Nantar-Blood-Anything to run.
 | [`ffi_exports.rs`](rust-bridge/src/ffi_exports.rs) · [`registry.rs`](rust-bridge/src/registry.rs) | Validate raw ranges, contain panics, hold thread-local errors and manage sessions, concurrency and pending results. |
 | [`rust-core/src/lib.rs`](rust-core/src/lib.rs) | Application-specific adapter table. [Rust AST search](rust-core/src/rust_ast.rs) uses AST-Grep and tree-sitter-rust. [JavaScript operations](rust-core/src/javascript.rs) use ICU4X case mapping, count UTF-16 units, trim ECMAScript whitespace and format numbers with Ryū JS. |
 | [`rust-host/src/lib.rs`](rust-host/src/lib.rs) · [`ffi_imports.rs`](rust-host/src/ffi_imports.rs) | Safe Rust calls into Blood. Convert traps, status codes and returned lengths into Rust results. |
+| [`rust-host/examples/label.rs`](rust-host/examples/label.rs) | The release demo. Rust formats the label; the optional `--base64` flag calls the Blood encoder. |
 | [`blood-provider/src/exports.blood`](blood-provider/src/exports.blood) | Blood exports for one-shot and streaming Base64. Stream state holds the alphabet, partial input and completion flag. |
 | [`tests/sdk/`](tests/sdk/) · [`tests/installed.py`](tests/installed.py) | A separate application registers `stream-url` without modifying the example CLI's adapter table. |
 
