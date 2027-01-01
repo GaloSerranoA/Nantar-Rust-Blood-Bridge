@@ -1,0 +1,29 @@
+namespace sdk_consumer
+
+priv fn transcode(mut e: rust_bridge.Engine, input: [u8]) -> Vec<u8>
+    needs { rust_bridge.Native } fails { rust_bridge.Error } {
+    let out: Vec<u8> = []
+    let start: u64 = 0
+    while start < input.len {
+        // Split across triples and exceed Engine.query's initial output capacity.
+        let end = if input.len - start > 1021 { start + 1021 } else { input.len }
+        out.push_bytes(e.query(input[start..end])?)
+        start = end
+    }
+    out.push_bytes(e.query("")?)
+    out
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, rust_bridge.Error } {
+    provide { std.sys.SystemStdio, rust_bridge.Native } {
+        let data = std.sys.Stdio.read_all_bytes(rust_bridge.BR_V1_MAX_INPUT)?
+        let e = rust_bridge.Engine.open("stream-url", "")?
+        let result = try transcode(mut e, data.view_of())
+        rust_bridge.Engine.close(move e)?
+        match move result {
+            .Ok(bytes) => std.sys.Stdio.write_out(bytes)?
+            .Err(err) => fail err
+        }
+        0
+    }
+}

@@ -1,0 +1,7 @@
+Package {
+    name: "rust_bridge"
+    version: "1.0.0"
+    src: "src"
+    caps: []
+    ffi: Ffi { symbols: ["br_v1_*"] }
+}

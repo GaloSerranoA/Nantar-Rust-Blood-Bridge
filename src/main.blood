@@ -1,0 +1,108 @@
+namespace bridge_app
+
+priv const USAGE: str = "Usage: rust-blood [--json] [--list | [--bench] ADAPTER [CONFIG]]"
+
+@derive(std.Json)
+priv struct Inventory {
+    schema: str
+    abi: u32
+    max_input: u64
+    max_output: u64
+    adapters: Vec<rust_bridge.Adapter>
+}
+
+@derive(std.Json)
+priv struct Response {
+    schema: str
+    abi: u32
+    adapter: str
+    input_bytes: u64
+    output_bytes: u64
+    encoding: str
+    output: str
+}
+
+priv fn response(adapter: str, input_bytes: u64, bytes: [u8]) -> str {
+    let encoding = "utf-8"
+    let output = std.text.from_utf8_slice(bytes) catch {
+        std.Malformed { .. } => {
+            encoding = "base64"
+            std.enc.base64_str(bytes, .Standard)
+        }
+    }
+    std.json.encode(Response {
+        schema: "rust-blood/query@1", abi: rust_bridge.BR_V1_VERSION,
+        adapter: adapter.clone(), input_bytes, output_bytes: bytes.len, encoding, output
+    })
+}
+
+priv fn run(args: Vec<str>) -> u8
+    needs { std.sys.Stdio, rust_bridge.Native }
+    fails { std.sys.IoError, rust_bridge.Error } {
+    let json = !args.is_empty() && args[0] == "--json"
+    let first: u64 = if json { 1 } else { 0 }
+    let bench = first < args.len() && args[first] == "--bench"
+    if bench { first += 1 }
+    let count = args.len() - first
+    if !bench && (count == 0 || (count == 1 && args[first] == "--list")) {
+        if json {
+            let info = rust_bridge.info()?
+            let inventory = Inventory {
+                schema: "rust-blood/adapters@1", abi: info.version,
+                max_input: info.max_input, max_output: info.max_output,
+                adapters: rust_bridge.catalog()?
+            }
+            std.sys.Stdio.write_out(std.json.encode(inventory))?
+        } else {
+            std.sys.Stdio.write_out(rust_bridge.adapters()?)?
+        }
+        return 0
+    }
+    if !bench && count == 1 && args[first] == "--help" {
+        std.sys.Stdio.write_out("$USAGE\nReads bytes from stdin and writes the result to stdout. --json preserves binary results as Base64.\n--bench repeats a deterministic query on one handle and times the linked calls, excluding setup and I/O.\n\n")?
+        std.sys.Stdio.write_out(rust_bridge.adapters()?)?
+        return 0
+    }
+    if count == 0 || count > 2 || args[first].starts_with("--") {
+        std.sys.Stdio.eprintln(USAGE)
+        return 2
+    }
+    let config = args.get_cloned(first + 1) ?? ""
+    let limit = rust_bridge.BR_V1_MAX_INPUT
+    let input = std.sys.Stdio.read_all_bytes(limit) catch {
+        std.sys.IoError { kind: .Invalid, .. } => {
+            fail rust_bridge.Error { code: rust_bridge.BR_V1_LIMIT, message: "stdin exceeds $limit bytes" }
+        }
+        _ => ?
+    }
+    if bench {
+        let report = benchmark(args[first], config, input)?
+        if json {
+            std.sys.Stdio.write_out(report.to_json())?
+        } else {
+            let stats = report.stats
+            let ns = stats.median_ns_per_iter.round().to_u64()
+            std.sys.Stdio.write_out("${report.name}: $ns ns/call median, ${stats.samples} samples, ${stats.total_iters} calls\n")?
+        }
+        return 0
+    }
+    let bytes = rust_bridge.call(args[first], config, input)?
+    if json {
+        std.sys.Stdio.write_out(response(args[first], input.len(), bytes))?
+    } else {
+        std.sys.Stdio.write_out(bytes)?
+    }
+    0
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.SystemEnv, std.sys.SystemStdio, rust_bridge.Native } {
+        run(std.os.args()) catch {
+            rust_bridge.Error { code, message } => {
+                std.sys.Stdio.eprintln("rust-blood: $message (status $code)")
+                2
+            }
+            _ => ?
+        }
+    }
+}

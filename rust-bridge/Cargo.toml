@@ -1,0 +1,17 @@
+[package]
+name = "nantar-bridge"
+edition.workspace = true
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+readme.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+improper_ctypes = "deny"
+improper_ctypes_definitions = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

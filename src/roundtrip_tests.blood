@@ -1,0 +1,86 @@
+namespace bridge_app
+
+test "the live Rust ABI matches Blood layout and version" {
+    provide { rust_bridge.Native } {
+        let info = rust_bridge.info()?
+        assert info.version == 1
+        assert info.struct_size == 24
+        assert std.mem.size_of<rust_bridge.BrV1Info>() == 24
+        assert std.mem.align_of<rust_bridge.BrV1Info>() == 8
+        let list = rust_bridge.adapters()?
+        assert list.contains("rust-ast\t")
+        assert list.contains("js-compat\t")
+        assert list.contains("blood-base64\t")
+        let entries = rust_bridge.catalog()?
+        assert entries.len() == 3
+        assert entries[1].name == "js-compat"
+        assert entries[1].description.contains("UTF-16")
+    }
+}
+
+test "JSON envelope preserves non-text bytes as base64, not replacement characters" {
+    let original: [u8; 4] = [255, 238, 221, 0]
+    let encoded = response("binary", 77, original)
+    let decoded = std.json.decode<Response>(encoded)?
+    assert decoded.adapter == "binary"
+    assert decoded.input_bytes == 77 && decoded.output_bytes == 4
+    assert decoded.encoding == "base64" && decoded.output == "/+7dAA=="
+}
+
+test "a small buffer is untouched; retry, discard and close work on the same handle" {
+    provide { rust_bridge.Native } {
+        let engine = rust_bridge.Engine.open("js-compat", "upper")?
+        defer { assert (try rust_bridge.Engine.close(move engine)).is_ok() }
+        let small: [u8; 2] = [88, 99]
+        let first = engine.query_into("ß\0a", mut small)?
+        assert first is .Required { capacity: 4 }
+        assert small[0] == 88 && small[1] == 99
+        let pending = try engine.query("different")
+        assert pending is .Err(rust_bridge.Error { code: -10, .. })
+        let exact: [u8; 4] = [0u8; 4]
+        let next = engine.query_into("ß\0a", mut exact)?
+        assert next is .Complete { count: 4 }
+        assert std.bytes.eq(exact, "SS\0A")
+        let third = engine.query_into("abc", mut small)?
+        assert third is .Required { capacity: 3 }
+        engine.discard()?
+        assert std.bytes.eq(engine.query("z")?, "Z")
+    }
+}
+
+test "Rust AST matching and UTF-16 semantics coexist in one Blood application" {
+    provide { rust_bridge.Native } {
+        let ast = rust_bridge.call("rust-ast", "", "pub fn hello() {}\nfn world() {}")?
+        let text = std.text.from_utf8_slice(ast)?
+        assert text.contains("\"name\":\"hello\"")
+        assert text.contains("\"name\":\"world\"")
+        let units = rust_bridge.call("js-compat", "length", "🌙\0")?
+        assert std.bytes.eq(units, "3")
+        assert std.bytes.eq(rust_bridge.call("js-compat", "number", " 0xff ")?, "255")
+    }
+}
+
+test "unknown engines, bad configurations and binary text fail without poisoning later calls" {
+    provide { rust_bridge.Native } {
+        let missing = try rust_bridge.call("absent", "", "")
+        assert missing is .Err(rust_bridge.Error { code: -6, .. })
+        let wrong = try rust_bridge.call("js-compat", "unknown", "")
+        assert wrong is .Err(rust_bridge.Error { code: -7, .. })
+        let binary: [u8; 2] = [255, 0]
+        match (try rust_bridge.call("js-compat", "trim", binary)) {
+            .Err(e) => { assert e.code == rust_bridge.BR_V1_INPUT; assert e.message.contains("UTF-8") }
+            .Ok(_) => assert false
+        }
+        assert rust_bridge.call("js-compat", "trim", "")?.is_empty()
+    }
+}
+
+test "Blood Rust Blood callbacks match independent byte vectors" (seed: u64, mut t: std.Tape) {
+    provide { rust_bridge.Native } {
+        let n = if seed == 0 { 0 } else { t.pick(2048) }
+        let input: Vec<u8> = []
+        for _ in 0..n { input.push(t.pick(256).to_u8()) }
+        let output = rust_bridge.call("blood-base64", "", input)?
+        assert std.bytes.eq(output, std.enc.base64_str(input, .Standard))
+    }
+}

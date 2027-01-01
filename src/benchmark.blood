@@ -1,0 +1,36 @@
+namespace bridge_app
+
+priv fn unstable() -> rust_bridge.Error {
+    rust_bridge.Error { code: rust_bridge.BR_V1_STATE, message: "--bench requires repeatable results" }
+}
+
+// Measure the real Blood wrapper with caller storage. Setup, allocations for
+// the output buffer, and the final byte comparison stay outside the timer.
+priv fn measure(mut engine: rust_bridge.Engine, name: str, input: [u8]) -> std.perf.BenchReport
+    needs { rust_bridge.Native } fails { rust_bridge.Error } {
+    let expected = engine.query(input)?
+    let out = Vec.filled<u8>(expected.len(), 0)
+    let b = std.perf.Bencher.new(name)
+    b.set_bytes_per_iter(input.len)
+    let last: u64 = 0
+    while b.step() {
+        let .Complete { count } = engine.query_into(input, mut out)? else { fail unstable() }
+        if count != expected.len() { fail unstable() }
+        last = std.u64.black_box(count + if count > 0 { out[0].to_u64() } else { 0 })
+    }
+    if !std.bytes.eq(out, expected) { fail unstable() }
+    let report = b.finish()
+    report.checksum = last
+    report
+}
+
+priv fn benchmark(name: str, config: str, input: [u8]) -> std.perf.BenchReport
+    needs { rust_bridge.Native } fails { rust_bridge.Error } {
+    let engine = rust_bridge.Engine.open(name, config)?
+    let result = try measure(mut engine, name, input)
+    rust_bridge.Engine.close(move engine)?
+    match move result {
+        .Ok(report) => move report
+        .Err(e) => fail e
+    }
+}

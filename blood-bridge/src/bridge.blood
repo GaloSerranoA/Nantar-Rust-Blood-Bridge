@@ -1,0 +1,135 @@
+namespace rust_bridge
+
+pub struct Error {
+    pub code: i32
+    pub message: str
+}
+
+@derive(std.Json)
+pub struct Adapter {
+    pub name: str
+    pub description: str
+}
+
+pub linear struct Engine {
+    priv id: u64
+}
+
+@derive(Copy)
+pub enum Write {
+    Complete { count: u64 }
+    Required { capacity: u64 }
+}
+
+priv fn mismatch() -> Error {
+    Error { code: BR_V1_ABI, message: "incompatible Rust bridge ABI or output length" }
+}
+
+// Read on this OS thread before any other native call.
+priv fn error(code: i32) -> Error needs { Native } {
+    let bytes = Vec.filled<u8>(BR_V1_MAX_MESSAGE, 0)
+    let n: u64 = 0
+    let status = Native.last_error(mut bytes, mut n)
+    if status == BR_V1_OK && n > 0 && n <= BR_V1_MAX_MESSAGE {
+        let message = std.text.from_utf8_slice(bytes.view_of()[0..n]) catch {
+            std.Malformed { .. } => return mismatch()
+        }
+        return Error { code, message }
+    }
+    Error { code, message: "Rust bridge status $code" }
+}
+
+pub fn info() -> BrV1Info needs { Native } fails { Error } {
+    let data = BrV1Info { version: 0, struct_size: 0, max_input: 0, max_output: 0 }
+    let code = Native.info(mut data)
+    if code != BR_V1_OK { fail error(code) }
+    if data.version != BR_V1_VERSION || data.struct_size.to_u64() != std.mem.size_of<BrV1Info>() ||
+        data.max_input != BR_V1_MAX_INPUT || data.max_output != BR_V1_MAX_OUTPUT {
+        fail mismatch()
+    }
+    data
+}
+
+priv fn checked_write(code: i32, n: u64, cap: u64) -> Write needs { Native } fails { Error } {
+    if code != BR_V1_OK && code != BR_V1_SMALL { fail error(code) }
+    if n > BR_V1_MAX_OUTPUT { fail mismatch() }
+    if code == BR_V1_SMALL && n > cap { return .Required { capacity: n } }
+    if code == BR_V1_OK && n <= cap { return .Complete { count: n } }
+    fail mismatch()
+}
+
+pub fn adapters() -> str needs { Native } fails { Error } {
+    let _ = info()?
+    let bytes = Vec.filled<u8>(256, 0)
+    let n: u64 = 0
+    let code = Native.adapters(mut bytes, mut n)
+    if checked_write(code, n, bytes.len())? is .Required { capacity } {
+        bytes = Vec.filled<u8>(capacity, 0)
+        code = Native.adapters(mut bytes, mut n)
+        if code != BR_V1_OK || n != capacity { fail mismatch() }
+    }
+    std.text.from_utf8_slice(bytes.view_of()[0..n]) catch { std.Malformed { .. } => fail mismatch() }
+}
+
+pub fn catalog() -> Vec<Adapter> needs { Native } fails { Error } {
+    let entries: Vec<Adapter> = []
+    for line in adapters()?.split("\n") {
+        if line.is_empty() { continue }
+        let pair = line.split_once("\t") catch { std.NotFound { .. } => fail mismatch() }
+        if pair.before.is_empty() || pair.after.contains("\t") { fail mismatch() }
+        entries.push(Adapter { name: pair.before, description: pair.after })
+    }
+    if entries.is_empty() { fail mismatch() }
+    entries
+}
+
+pub fn Engine.open(adapter: str, config: [u8]) -> Engine needs { Native } fails { Error } {
+    let _ = info()?
+    let id: u64 = 0
+    let code = Native.engine_new(adapter, config, mut id)
+    if code != BR_V1_OK { fail error(code) }
+    if id == 0 { fail mismatch() }
+    Engine { id }
+}
+
+pub fn Engine.query_into(mut e: Engine, input: [u8], mut out: [u8]) -> Write
+    needs { Native } fails { Error } {
+    let written: u64 = 0
+    let code = Native.engine_query(e.id, input, mut out, mut written)
+    checked_write(code, written, out.len)?
+}
+
+pub fn Engine.discard(mut e: Engine) needs { Native } fails { Error } {
+    let code = Native.engine_discard(e.id)
+    if code != BR_V1_OK { fail error(code) }
+}
+
+pub fn Engine.query(mut e: Engine, input: [u8]) -> Vec<u8> needs { Native } fails { Error } {
+    let out = Vec.filled<u8>(256, 0)
+    match e.query_into(input, mut out)? {
+        .Complete { count } => out.truncate(count)
+        .Required { capacity } => {
+            out = Vec.filled<u8>(capacity, 0)
+            let .Complete { count } = e.query_into(input, mut out)? else { fail mismatch() }
+            if count != capacity { fail mismatch() }
+        }
+    }
+    out
+}
+
+pub fn Engine.close(move e: Engine) needs { Native } fails { Error } {
+    let Engine { id } = move e
+    let code = Native.engine_free(id)
+    if code != BR_V1_OK { fail error(code) }
+}
+
+// Keep cleanup observable, including after an adapter error.
+pub fn call(adapter: str, config: [u8], input: [u8]) -> Vec<u8> needs { Native } fails { Error } {
+    let engine = Engine.open(adapter, config)?
+    let answer = try engine.query(input)
+    Engine.close(move engine)?
+    match move answer {
+        .Ok(bytes) => move bytes
+        .Err(e) => fail e
+    }
+}

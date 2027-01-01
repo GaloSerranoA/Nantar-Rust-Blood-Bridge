@@ -1,0 +1,51 @@
+--- a/cargo-miri/src/util.rs
++++ b/cargo-miri/src/util.rs
+@@ -106,2 +106,11 @@
+
++// Permit Miri's private compiler options without enabling unstable language
++// features in project crates. Build scripts can probe with --target even
++// when building a host dependency; both compilers must agree on features.
++pub fn miri_compiler_flags(cmd: &mut Command) {
++    if env::var_os("RUSTC_BOOTSTRAP").is_none() {
++        cmd.env("RUSTC_BOOTSTRAP", "1").arg("-Zallow-features=");
++    }
++}
++
+ pub fn miri() -> Command {
+@@ -269,2 +278,5 @@
+         None => {
++            if let Some(cache) = option_env!("NANTAR_MIRI_CACHE") {
++                return PathBuf::from(cache);
++            }
+             let user_dirs = directories::ProjectDirs::from("org", "rust-lang", "miri").unwrap();
+--- a/cargo-miri/src/setup.rs
++++ b/cargo-miri/src/setup.rs
+@@ -91,2 +91,6 @@
+         // Allow JSON targets since users do not have a good way to set this flag otherwise.
++        // Only the standard library build needs unstable language features.
++        if env::var_os("RUSTC_BOOTSTRAP").is_none() {
++            command.env("RUSTC_BOOTSTRAP", "1");
++        }
+         command.arg("-Zjson-target-spec");
+--- a/cargo-miri/src/phases.rs
++++ b/cargo-miri/src/phases.rs
+@@ -320,2 +320,3 @@
+             rustc.arg("--print").arg("file-names");
++            miri_compiler_flags(&mut rustc);
+             rustc.arg("-Zunstable-options"); // needed for JSON targets
+@@ -430,2 +431,3 @@
+             cmd.args(&args);
++            miri_compiler_flags(&mut cmd);
+             cmd.env("MIRI_BE_RUSTC", "target");
+@@ -464,2 +466,3 @@
+     if target_crate {
++        miri_compiler_flags(&mut cmd);
+         if phase != RustcPhase::Setup {
+@@ -630,2 +633,3 @@
+
++    miri_compiler_flags(&mut cmd);
+     // Then pass binary arguments.
+@@ -677,2 +681,3 @@
+     // which is disabled by default. We first need to enable them explicitly:
++    miri_compiler_flags(&mut cmd);
+     cmd.arg("-Zunstable-options");

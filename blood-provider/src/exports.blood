@@ -1,0 +1,116 @@
+namespace bridge_provider
+
+// The streaming encoder owns only the incomplete triple between calls.
+@derive(Copy)
+priv struct Encoder {
+    alphabet: std.enc.Base64
+    tail: [u8; 3] = [0u8; 3]
+    count: u64 = 0
+    finished: bool = false
+}
+
+priv const KEY: std.hot.BoxKey<Encoder> = std.hot.box_key<Encoder>()
+
+@export("br_blood_v1_abi_version")
+pub fn abi_version() -> u32 { BR_V1_VERSION }
+
+priv fn encode(input: [u8], alphabet: std.enc.Base64, mut out: [u8], mut written: u64) -> i32 {
+    written = 0
+    if input.len > BR_V1_MAX_INPUT { return BR_V1_LIMIT }
+    let needed = std.enc.base64_encoded_len(input.len, alphabet)
+    if needed > BR_V1_MAX_OUTPUT { return BR_V1_LIMIT }
+    written = needed
+    if needed > out.len { return BR_V1_SMALL }
+    let _ = std.enc.base64_encode_into(input, alphabet, mut out)
+    BR_V1_OK
+}
+
+@export("br_blood_v1_eval")
+pub fn evaluate(input: [u8], mut out: [u8], mut written: u64) -> i32 {
+    encode(input, .Standard, mut out, mut written)
+}
+
+@export("br_blood_v1_engine_new")
+pub fn open(config: [u8], mut handle: u64) -> i32 {
+    handle = 0
+    if config.len > BR_V1_MAX_INPUT { return BR_V1_LIMIT }
+    let alphabet: std.enc.Base64 = if config.len == 0 || std.bytes.eq(config, "standard") {
+        .Standard
+    } else if std.bytes.eq(config, "url") { .Url }
+    else if std.bytes.eq(config, "url-no-pad") { .UrlNoPad }
+    else if std.bytes.eq(config, "standard-no-pad") { .StandardNoPad }
+    else { return BR_V1_CONFIG }
+    match std.hot.try_box_new_shared_with_key<Encoder>(Encoder { alphabet }, KEY) {
+        .Ok(id) => { handle = id; BR_V1_OK }
+        .Err(_) => BR_V1_LIMIT
+    }
+}
+
+priv fn update(mut enc: Encoder, input: [u8], mut out: [u8], mut written: u64) -> i32 {
+    // Preflight before mutating any stream state. The retry is the only commit.
+    let needed = ((input.len + enc.count) / 3) * 4
+    if needed > BR_V1_MAX_OUTPUT { return BR_V1_LIMIT }
+    written = needed
+    if needed > out.len { return BR_V1_SMALL }
+    let start: u64 = 0
+    let offset: u64 = 0
+    if enc.count > 0 {
+        while start < input.len && enc.count < 3 {
+            enc.tail[enc.count] = input[start]
+            enc.count += 1
+            start += 1
+        }
+        if enc.count < 3 { return BR_V1_OK }
+        offset = std.enc.base64_encode_into(enc.tail, enc.alphabet, mut out)
+        enc.count = 0
+    }
+    let end = start + ((input.len - start) / 3) * 3
+    if end > start {
+        let _ = std.enc.base64_encode_into(input[start..end], enc.alphabet, mut out[offset..needed])
+    }
+    enc.count = std.slice.copy_bytes(mut enc.tail, input[end..input.len])
+    BR_V1_OK
+}
+
+priv fn step(handle: u64, input: [u8], finish: bool, mut out: [u8], mut written: u64) -> i32 {
+    written = 0
+    if input.len > BR_V1_MAX_INPUT { return BR_V1_LIMIT }
+    let pair = match std.hot.try_box_lease<Encoder>(handle, KEY) {
+        .Invalid => return BR_V1_HANDLE
+        .Busy => return BR_V1_BUSY
+        .Claimed { value } => move value
+    }
+    let (lease, enc) = move pair
+    defer { std.hot.box_restore(move lease, move enc) }
+    if enc.finished { return BR_V1_STATE }
+    if finish {
+        let code = encode(enc.tail[0..enc.count], enc.alphabet, mut out, mut written)
+        if code == BR_V1_OK { enc.finished = true }
+        return code
+    }
+    update(mut enc, input, mut out, mut written)
+}
+
+@export("br_blood_v1_engine_query")
+pub fn query(handle: u64, input: [u8], mut out: [u8], mut written: u64) -> i32 {
+    step(handle, input, false, mut out, mut written)
+}
+
+@export("br_blood_v1_engine_finish")
+pub fn finish(handle: u64, mut out: [u8], mut written: u64) -> i32 {
+    let empty: [u8; 0] = []
+    step(handle, empty, true, mut out, mut written)
+}
+
+@export("br_blood_v1_engine_free")
+pub fn close(handle: u64) -> i32 {
+    match std.hot.try_box_lease<Encoder>(handle, KEY) {
+        .Invalid => BR_V1_HANDLE
+        .Busy => BR_V1_BUSY
+        .Claimed { value } => {
+            let (lease, _) = move value
+            std.hot.box_retire(move lease)
+            BR_V1_OK
+        }
+    }
+}

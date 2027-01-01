@@ -1,0 +1,7 @@
+Package {
+    name: "bridge_provider"
+    version: "1.0.0"
+    src: "src"
+    caps: []
+    ffi: Ffi { symbols: ["br_blood_v1_*"] }
+}

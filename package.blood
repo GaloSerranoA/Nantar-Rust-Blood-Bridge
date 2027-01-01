@@ -1,0 +1,15 @@
+Package {
+    name: "bridge_app"
+    entry: "bridge_app.main"
+    src: "src"
+    caps: [.Env, .Stdio]
+    test_caps: [.Env, .Stdio]
+    deps: [Dep { name: "rust_bridge", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: []
+        linux: Link {
+            lib_dirs: ["native"]
+            libs: ["nantar_rust_core", "pthread", "dl", "m", "gcc_s", "util", "rt", "c"]
+        }
+    }
+}

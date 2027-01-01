@@ -1,0 +1,24 @@
+[package]
+name = "nantar-blood-host"
+edition.workspace = true
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+readme.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+links = "nantar_blood_v1"
+
+[dependencies]
+nantar-bridge = { path = "../rust-bridge" }
+
+[dev-dependencies]
+base64 = "0.22"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+improper_ctypes = "deny"
+improper_ctypes_definitions = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
